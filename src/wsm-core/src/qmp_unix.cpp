@@ -174,6 +174,27 @@ std::string build_input_key_event_cmd(const std::vector<std::pair<std::string, b
     return cmd;
 }
 
+bool sum_block_io_bytes(const std::string& blockstats_json, uint64_t& out) {
+    uint64_t total = 0;
+    bool found = false;
+    for (const char* key : {"\"rd_bytes\":", "\"wr_bytes\":"}) {
+        const size_t len = std::strlen(key);
+        for (size_t p = blockstats_json.find(key); p != std::string::npos; p = blockstats_json.find(key, p)) {
+            p += len;
+            while (p < blockstats_json.size() && blockstats_json[p] == ' ') ++p;
+            uint64_t v = 0;
+            bool digits = false;
+            for (; p < blockstats_json.size() && blockstats_json[p] >= '0' && blockstats_json[p] <= '9'; ++p) {
+                v = v * 10 + static_cast<uint64_t>(blockstats_json[p] - '0');
+                digits = true;
+            }
+            if (digits) { total += v; found = true; }
+        }
+    }
+    if (found) out = total;
+    return found;
+}
+
 QmpUnixClient::QmpUnixClient(std::string socket_path) : socket_path_(std::move(socket_path)) {
     if (socket_path_.empty()) {
         // WSM_QMP_SOCKET (dev aid): drive another VM, e.g. a test copy, with the same tools.
@@ -188,6 +209,11 @@ bool QmpUnixClient::execute(const std::string& json_cmd, std::string& response, 
     QmpUnixConn conn;
     if (!conn.open(socket_path_, timeout_ms)) return false;
     return conn.command(json_cmd, response);
+}
+
+bool QmpUnixClient::block_io_bytes(uint64_t& out) const {
+    std::string resp;
+    return execute("{\"execute\":\"query-blockstats\"}", resp, 3000) && sum_block_io_bytes(resp, out);
 }
 
 bool QmpUnixClient::capture_screendump_ppm(const std::string& out_ppm_path, std::string& err) const {

@@ -17,6 +17,10 @@ bool ascii_to_qmp_key(char c, QmpKeySpec& out);
 // Builds an input-send-event QMP command from (qcode, down) pairs.
 std::string build_input_key_event_cmd(const std::vector<std::pair<std::string, bool>>& events);
 
+// Adds up the bytes read and written by every block device in a query-blockstats reply.
+// False when the reply holds no such counters.
+bool sum_block_io_bytes(const std::string& blockstats_json, uint64_t& out);
+
 // Native Windows Winsock AF_UNIX QMP client for reims-ctl / QEMU unix: sockets.
 // Enables headless screendump capture, input-send-event injection, and VM control
 // directly inside WSM Manager without opening a separate Reims or QEMU window.
@@ -27,6 +31,7 @@ public:
 
     bool execute(const std::string& json_cmd, std::string& response, uint32_t timeout_ms = 3000) const;
     bool capture_screendump_ppm(const std::string& out_ppm_path, std::string& err) const;
+    bool block_io_bytes(uint64_t& out) const;   // since QEMU started, all disks
     bool send_mouse_click(int32_t abs_x_32k, int32_t abs_y_32k, const std::string& button = "left") const;
     bool send_key_qcode(const std::string& qcode) const;
     bool send_key_combo(const std::vector<std::string>& qcodes, uint32_t hold_ms = 30) const;

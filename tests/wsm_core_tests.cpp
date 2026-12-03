@@ -6,6 +6,7 @@
 #include "wsm/guest_bridge.hpp"
 #include "wsm/shell_integration.hpp"
 #include "wsm/qmp_unix.hpp"
+#include "wsm/disk_activity.hpp"
 
 #include <winsock2.h>
 #include <afunix.h>
@@ -285,6 +286,30 @@ int main() {
         }
     }
 
-    std::cout << "[test] ALL 9 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 10. Disk activity from QEMU's block counters...\n";
+    {
+        uint64_t io = 0;
+        // Shape of a real QEMU reply: each device carries its parent's (zero) counters too.
+        WSM_CHECK(wsm::core::sum_block_io_bytes(
+            "{\"return\": [{\"device\": \"disk\", \"parent\": {\"stats\": {\"wr_bytes\": 0, \"rd_bytes\": 0}}, "
+            "\"stats\": {\"wr_bytes\": 58610182144, \"rd_bytes\": 84462295552}}, "
+            "{\"device\": \"installer\", \"stats\": {\"wr_bytes\":1, \"rd_bytes\":2}}]}", io));
+        WSM_CHECK(io == 58610182144ull + 84462295552ull + 3);
+        WSM_CHECK(!wsm::core::sum_block_io_bytes("{\"return\": []}", io));
+        WSM_CHECK(!wsm::core::sum_block_io_bytes("{\"error\": {}}", io));
+
+        const uint64_t MB = 1024ull * 1024;
+        wsm::core::DiskActivity a;
+        WSM_CHECK(a.observe(1000 * MB, 0));            // first sample: nothing to compare with
+        WSM_CHECK(a.observe(1700 * MB, 20000));        // 35 MB/s
+        WSM_CHECK(!a.observe(1701 * MB, 40000));       // idle guest
+        WSM_CHECK(!a.observe(1730 * MB, 60000));       // 1.45 MB/s, still under the line
+        WSM_CHECK(a.observe(1770 * MB, 80000));        // exactly 2 MB/s
+        WSM_CHECK(a.observe(5 * MB, 100000));          // QEMU restarted: counters start over
+        WSM_CHECK(!a.observe(5 * MB, 120000));
+        WSM_CHECK(!a.observe(900 * MB, 120000));       // no time passed: no division by zero
+    }
+
+    std::cout << "[test] ALL 10 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }

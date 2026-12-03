@@ -1,5 +1,6 @@
 #include "wsm/provisioner.hpp"
 #include "wsm/host_probe.hpp"
+#include "wsm/disk_activity.hpp"
 #include "wsm/qmp_unix.hpp"
 
 #include <windows.h>
@@ -384,9 +385,18 @@ bool Provisioner::step_install() {
 bool Provisioner::step_wait_first_boot() {
     // startosinstall prepares, then restarts into the installer, which restarts several more
     // times. Progress is tracked by the disk's growth; completion is the first macOS boot that
-    // stays up with the disk quiet.
+    // stays up with the disk quiet, and never while Recovery's Terminal (where startosinstall
+    // prepares) is still on screen: going on from there would power the VM off mid-install.
     uint64_t start = disk_bytes(), last = start;
+    // The disk file stops growing long before the installer is done (see DiskActivity).
+    wsm::core::DiskActivity activity;
+    auto disk_busy = [&] {
+        uint64_t io = 0;
+        return wsm::core::QmpUnixClient(vm_dir_ + "\\qmp.sock").block_io_bytes(io) &&
+               activity.observe(io, static_cast<int64_t>(GetTickCount64()));
+    };
     auto quiet_since = std::chrono::steady_clock::now();
+    int64_t terminal_since = -1;
     for (int t = 0; t < 4 * 3600; t += 20) {
         Sleep(20000);
         if (!vm_running()) {  // the guest powered off rather than restarting: start it again
@@ -400,9 +410,20 @@ bool Provisioner::step_wait_first_boot() {
             std::lock_guard<std::mutex> l(mu_);
             snap_.percent = std::max(snap_.percent, std::min(92.0, 58 + grown * 34));
         }
-        if (now != last) { last = now; quiet_since = std::chrono::steady_clock::now(); }
+        if (disk_busy() || now != last) { last = now; quiet_since = std::chrono::steady_clock::now(); }
         auto quiet = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - quiet_since).count();
-        if (now - start > 6ull * 1024 * 1024 * 1024 && quiet > 240 && screen_fraction_nonblack() > 0.05) return true;
+        if (quiet <= 240) { terminal_since = -1; continue; }
+        if (terminal_visible()) {
+            const int64_t now_s = static_cast<int64_t>(GetTickCount64() / 1000);
+            if (terminal_since < 0) terminal_since = now_s;
+            if (now_s - terminal_since > 30 * 60) {
+                fail("The macOS installer stopped before it could restart.");
+                return false;
+            }
+            continue;
+        }
+        terminal_since = -1;
+        if (now - start > 6ull * 1024 * 1024 * 1024 && screen_fraction_nonblack() > 0.05) return true;
     }
     fail("Installing macOS took longer than 4 hours and was stopped.");
     return false;
