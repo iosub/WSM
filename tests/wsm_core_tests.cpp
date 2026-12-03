@@ -5,6 +5,7 @@
 #include "wsm/app_registry.hpp"
 #include "wsm/guest_bridge.hpp"
 #include "wsm/shell_integration.hpp"
+#include "wsm/key_position.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -183,6 +184,22 @@ int main() {
         WSM_CHECK(std::filesystem::file_size(tmp + "\\test.ico") == 22 + 16);
     }
 
-    std::cout << "[test] ALL 8 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 9. Sign keys go by their place, not by Windows' name...\n";
+    {
+        using wsm::core::is_sign_key;
+        using wsm::core::sign_key_qcode;
+        auto at = [](uint16_t scan, const char* q) { const char* r = sign_key_qcode(scan); return r && std::strcmp(r, q) == 0; };
+        WSM_CHECK(is_sign_key(VK_OEM_3) && at(0x27, "semicolon"));     // Spanish n-tilde: VK_OEM_3, right of the L
+        WSM_CHECK(at(0x29, "grave_accent"));                           // English `: VK_OEM_3, by the 1
+        WSM_CHECK(is_sign_key(VK_OEM_2) && at(0x2B, "backslash") && at(0x35, "slash"));
+        WSM_CHECK(is_sign_key(VK_OEM_102) && at(0x56, "less"));
+        // Letters, digits and the rest keep going by name; extended and unknown places have no sign.
+        for (uint32_t vk : {uint32_t('A'), uint32_t('0'), uint32_t(VK_RETURN), uint32_t(VK_DIVIDE), uint32_t(VK_SHIFT), uint32_t(VK_LEFT)})
+            WSM_CHECK(!is_sign_key(vk));
+        WSM_CHECK(!sign_key_qcode(0) && !sign_key_qcode(0xE035) && !sign_key_qcode(0x1E));
+        WSM_CHECK(sizeof(wsm::proto::InputKeyEvent) == 24);            // what goes to the guest agent
+    }
+
+    std::cout << "[test] ALL 9 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }
