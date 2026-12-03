@@ -118,7 +118,7 @@ struct InputKeyEvent {
     uint32_t modifiers = 0; // bit0=Shift, bit1=Ctrl, bit2=Alt/Opt, bit3=Cmd/Win
     uint8_t pressed = 0;
     uint8_t repeat = 0;
-    uint16_t reserved = 0;
+    uint16_t scan_code = 0; // PC scan code; 0xE0xx for extended keys, 0 when not known
 };
 
 struct InputMouseMoveEvent {

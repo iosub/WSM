@@ -1,5 +1,6 @@
 #include "wsm/window_streamer.hpp"
 #include "wsm/qmp_unix.hpp"
+#include "wsm/key_position.hpp"
 #include "wsm/text_keys.hpp"
 
 #include <winsock2.h>
@@ -1284,7 +1285,10 @@ bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
 
 bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if ((ev.window_id & kIdBase) == 0) return false;
-    std::string q = vk_to_qcode(ev.vk_code);
+    std::string q;
+    if (wsm::core::is_sign_key(ev.vk_code))
+        if (const char* at = wsm::core::sign_key_qcode(ev.scan_code)) q = at;
+    if (q.empty()) q = vk_to_qcode(ev.vk_code);   // letters, digits, and keys sent without a place
     if (q.empty()) return true;
     queue_events(std::string("E{\"type\":\"key\",\"data\":{\"down\":") + (ev.pressed ? "true" : "false") +
                  ",\"key\":{\"type\":\"qcode\",\"data\":\"" + q + "\"}}}");
