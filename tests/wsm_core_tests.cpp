@@ -6,6 +6,7 @@
 #include "wsm/guest_bridge.hpp"
 #include "wsm/shell_integration.hpp"
 #include "wsm/qmp_unix.hpp"
+#include "wsm/text_keys.hpp"
 #include "wsm/disk_activity.hpp"
 
 #include <winsock2.h>
@@ -310,6 +311,37 @@ int main() {
         WSM_CHECK(!a.observe(900 * MB, 120000));       // no time passed: no division by zero
     }
 
-    std::cout << "[test] ALL 10 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 11. Text input (VK_PACKET): characters to macOS key strokes...\n";
+    {
+        using wsm::core::text_strokes;
+        auto is = [](const wsm::core::TextStroke& s, bool shift, bool option, const char* q) {
+            return s.shift == shift && s.option == option && std::strcmp(s.qcode, q) == 0;
+        };
+        // Every printable ASCII character has exactly one stroke, without Option.
+        for (char32_t c = 0x20; c < 0x7F; ++c) {
+            auto s = text_strokes(c);
+            WSM_CHECK(s.size() == 1 && !s[0].option && s[0].qcode);
+        }
+        WSM_CHECK(is(text_strokes(U'A')[0], true, false, "a"));
+        WSM_CHECK(is(text_strokes(U'\r')[0], false, false, "ret"));
+        auto n = text_strokes(0x00D1);                                  // N tilde: Option+N, Shift+N
+        WSM_CHECK(n.size() == 2 && is(n[0], false, true, "n") && is(n[1], true, false, "n"));
+        auto a = text_strokes(0x00E1);                                  // a acute: Option+E, A
+        WSM_CHECK(a.size() == 2 && is(a[0], false, true, "e") && is(a[1], false, false, "a"));
+        auto u = text_strokes(0x00FC);                                  // u diaeresis: Option+U, U
+        WSM_CHECK(u.size() == 2 && is(u[0], false, true, "u") && is(u[1], false, false, "u"));
+        WSM_CHECK(is(text_strokes(0x00BF)[0], true, true, "slash"));    // inverted ?
+        WSM_CHECK(text_strokes(0x1F600).empty() && text_strokes(0x4E2D).empty() && text_strokes(0x01).empty());
+
+        // Modifiers wrap the key and are always let go.
+        auto ev = wsm::core::stroke_events({true, true, "slash"});
+        WSM_CHECK(ev.size() == 6 && ev.front() == std::make_pair(std::string("alt"), true) &&
+                  ev.back() == std::make_pair(std::string("alt"), false));
+        std::map<std::string, int> held;
+        for (auto& e : ev) held[e.first] += e.second ? 1 : -1;
+        for (auto& h : held) WSM_CHECK(h.second == 0);
+    }
+
+    std::cout << "[test] ALL 11 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }

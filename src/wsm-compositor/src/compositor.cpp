@@ -113,6 +113,8 @@ uint32_t vk_to_mac_keycode(uint32_t vk) noexcept {
 }
 
 struct RootlessCompositor::Impl {
+    bool packet_char_due = false;     // a VK_PACKET key went down: the next WM_CHAR is its character
+    wchar_t high_surrogate = 0;
     InputCallbacks callbacks;
     std::atomic<bool> running{false};
     std::thread pump_thread;
@@ -413,6 +415,10 @@ struct RootlessCompositor::Impl {
             case WM_KEYUP:
             case WM_SYSKEYDOWN:
             case WM_SYSKEYUP:
+                // Text sent as characters has no key: TranslateMessage posts it as WM_CHAR. Every
+                // other WM_CHAR belongs to a key that was already sent as one.
+                self->packet_char_due = msg == WM_KEYDOWN && LOWORD(wParam) == VK_PACKET;
+                if (LOWORD(wParam) == VK_PACKET) return 0;
                 if (self->callbacks.on_key) {
                     proto::InputKeyEvent ev{};
                     ev.window_id = wid;
@@ -424,6 +430,20 @@ struct RootlessCompositor::Impl {
                     self->callbacks.on_key(ev);
                 }
                 return 0;
+            case WM_CHAR: {
+                if (!self->packet_char_due) return 0;
+                self->packet_char_due = false;
+                const wchar_t u = static_cast<wchar_t>(wParam);
+                if (IS_HIGH_SURROGATE(u)) { self->high_surrogate = u; return 0; }
+                char32_t ch = u;
+                if (IS_LOW_SURROGATE(u)) {
+                    if (!self->high_surrogate) return 0;
+                    ch = 0x10000 + ((static_cast<char32_t>(self->high_surrogate) - 0xD800) << 10) + (ch - 0xDC00);
+                }
+                self->high_surrogate = 0;
+                if (self->callbacks.on_text) self->callbacks.on_text(wid, ch);
+                return 0;
+            }
             default:
                 break;
         }

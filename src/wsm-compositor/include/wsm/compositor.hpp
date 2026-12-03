@@ -26,6 +26,9 @@ struct WindowSummary {
 
 struct InputCallbacks {
     std::function<void(const proto::InputKeyEvent&)> on_key;
+    // A character typed as text rather than as a key (VK_PACKET: on-screen keyboards, dictation,
+    // the emoji panel, anything using SendInput with KEYEVENTF_UNICODE).
+    std::function<void(uint64_t window_id, char32_t ch)> on_text;
     std::function<void(const proto::InputMouseMoveEvent&)> on_mouse_move;
     std::function<void(const proto::InputMouseButtonEvent&)> on_mouse_button;
     std::function<void(const proto::InputScrollEvent&)> on_scroll;

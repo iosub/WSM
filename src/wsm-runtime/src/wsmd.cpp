@@ -510,6 +510,7 @@ int main() {
         if (streamer.on_key(ev)) return;
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputKey, &ev, sizeof(ev));
     };
+    input_cbs.on_text = [&](uint64_t window_id, char32_t ch) { streamer.on_text(window_id, ch); };
     input_cbs.on_mouse_move = [&](const wsm::proto::InputMouseMoveEvent& ev) {
         if (streamer.on_mouse_move(ev)) return;
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputMouseMove, &ev, sizeof(ev));

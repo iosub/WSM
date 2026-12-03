@@ -1,5 +1,6 @@
 #include "wsm/window_streamer.hpp"
 #include "wsm/qmp_unix.hpp"
+#include "wsm/text_keys.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -1226,15 +1227,28 @@ void WindowStreamer::input_loop() {
         }
         if (batch.empty()) continue;
         // Collapse runs of pointer moves (prefix 'M') to the last one; keep everything else in order.
-        std::string events;
-        for (size_t i = 0; i < batch.size(); ++i) {
+        // Text strokes (prefix 'K') go out one at a time and paced: a whole word arrives at once, and
+        // the guest's USB keyboard takes one event per 10 ms from a queue of 16, dropping the rest.
+        std::string events, resp;
+        auto flush = [&] {
+            if (events.empty()) return;
+            qmp.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[" + events + "]}}", resp, 1000);
+            events.clear();
+        };
+        for (size_t i = 0; i < batch.size() && running_.load(); ++i) {
             const std::string& e = batch[i];
+            if (e[0] == 'K') {
+                flush();
+                events = e.substr(2);
+                flush();
+                Sleep(15 + 10 * static_cast<DWORD>(e[1] - '0'));
+                continue;
+            }
             if (e[0] == 'M' && i + 1 < batch.size() && batch[i + 1][0] == 'M') continue;
             if (!events.empty()) events += ",";
             events += (e[0] == 'M' || e[0] == 'E') ? e.substr(1) : e;
         }
-        std::string resp;
-        qmp.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[" + events + "]}}", resp, 1000);
+        flush();
     }
 }
 
@@ -1274,6 +1288,21 @@ bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if (q.empty()) return true;
     queue_events(std::string("E{\"type\":\"key\",\"data\":{\"down\":") + (ev.pressed ? "true" : "false") +
                  ",\"key\":{\"type\":\"qcode\",\"data\":\"" + q + "\"}}}");
+    return true;
+}
+
+bool WindowStreamer::on_text(uint64_t window_id, char32_t ch) {
+    if ((window_id & kIdBase) == 0) return false;
+    for (const auto& s : wsm::core::text_strokes(ch)) {
+        const auto ev = wsm::core::stroke_events(s);
+        std::string json = "K" + std::to_string(ev.size());   // at most 6 events: one digit
+        for (size_t i = 0; i < ev.size(); ++i) {
+            if (i) json += ",";
+            json += std::string("{\"type\":\"key\",\"data\":{\"down\":") + (ev[i].second ? "true" : "false") +
+                    ",\"key\":{\"type\":\"qcode\",\"data\":\"" + ev[i].first + "\"}}}";
+        }
+        queue_events(json);
+    }
     return true;
 }
 
