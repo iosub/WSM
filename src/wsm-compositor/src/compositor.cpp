@@ -728,6 +728,7 @@ struct RootlessCompositor::Impl {
                     ev.window_id = wid;
                     ev.vk_code = static_cast<uint32_t>(wParam);
                     ev.mac_keycode = vk_to_mac_keycode(ev.vk_code);
+                    ev.scan_code = static_cast<uint16_t>(((lParam >> 16) & 0xFF) | ((lParam & (1 << 24)) ? 0xE000 : 0));
                     ev.modifiers = current_modifiers();
                     ev.pressed = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) ? 1 : 0;
                     ev.repeat = (ev.pressed && ((lParam & (1 << 30)) != 0)) ? 1 : 0;

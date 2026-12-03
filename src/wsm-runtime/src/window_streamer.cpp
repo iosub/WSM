@@ -9,6 +9,7 @@
 #include "wsm/input_batches.hpp"
 #include "wsm/window_focus.hpp"
 #include "wsm/ssh_port.hpp"
+#include "wsm/key_position.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -1687,7 +1688,10 @@ void WindowStreamer::on_focus_lost() {
 
 bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if ((ev.window_id & kIdBase) == 0) return false;
-    std::string q = vk_to_qcode(ev.vk_code);
+    std::string q;
+    if (wsm::core::is_sign_key(ev.vk_code))
+        if (const char* at = wsm::core::sign_key_qcode(ev.scan_code)) q = at;
+    if (q.empty()) q = vk_to_qcode(ev.vk_code);   // letters, digits, and keys sent without a place
     if (q.empty()) return true;
     // Windows' auto-repeat (another key-down ~30 times a second while held): macOS repeats keys
     // itself. Forwarding them queued a 10 ms keyboard slot each, so the release of a held arrow
