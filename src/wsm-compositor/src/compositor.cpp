@@ -35,6 +35,20 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
+// AltGr arrives as a fake Left Ctrl and then Right Alt. With some keyboards the Right Alt comes
+// 10-50 ms later, too late for WindowProc to pair them (seen: AltGr+2 reached macOS as
+// Command+Option). Only a low-level hook tells the fake Ctrl apart: its scan code is 0x21D, a real
+// one's is 0x1D. Dropped while an app window has the focus, it never reaches the runtime.
+LRESULT CALLBACK altgr_hook(int code, WPARAM message, LPARAM data) {
+    if (code == HC_ACTION && reinterpret_cast<const KBDLLHOOKSTRUCT*>(data)->scanCode == 0x21D) {
+        wchar_t cls[32]{};
+        if (HWND fg = GetForegroundWindow(); fg && GetClassNameW(fg, cls, 32) &&
+            std::wcscmp(cls, L"WsmRootlessWindowClass") == 0)
+            return 1;
+    }
+    return CallNextHookEx(nullptr, code, message, data);
+}
+
 constexpr UINT WM_WSM_CREATE_OR_UPDATE = WM_APP + 1;
 constexpr UINT WM_WSM_DESTROY          = WM_APP + 2;
 constexpr UINT WM_WSM_QUIT             = WM_APP + 3;
@@ -697,6 +711,8 @@ struct RootlessCompositor::Impl {
                 // Ctrl immediately followed by Right Alt with the same timestamp. Ctrl is Command
                 // in the runtime, so AltGr+V reached macOS as Command+Option+V, a shortcut, and
                 // nothing was typed. Drop the fake Ctrl: macOS gets Option, its own AltGr.
+                // The low-level hook (altgr_hook) drops the fake Ctrl first; this catches what it
+                // can't see, such as keys sent to the window directly.
                 if (wParam == VK_CONTROL && !(lParam & (1 << 24))) {
                     MSG next{};
                     if (PeekMessageW(&next, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) &&
@@ -734,6 +750,12 @@ struct RootlessCompositor::Impl {
                     ev.repeat = (ev.pressed && ((lParam & (1 << 30)) != 0)) ? 1 : 0;
                     self->callbacks.on_key(ev);
                 }
+                return 0;
+            case WM_SYSCHAR:
+            case WM_SYSDEADCHAR:
+                // Alt+key's character: the key already went to the runtime. Left to DefWindowProc it
+                // looks for a menu shortcut in a window that has none and beeps (seen: Alt+2 typed
+                // "@" in the runtime with a Windows ding each time).
                 return 0;
             default:
                 break;
@@ -881,6 +903,8 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
         SetWindowLongPtrW(impl_->control_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
         impl_->pump_thread_id = GetCurrentThreadId();
         impl_->running.store(true);
+        // On this thread: Windows calls the hook through its message loop.
+        HHOOK altgr = SetWindowsHookExW(WH_KEYBOARD_LL, altgr_hook, GetModuleHandleW(nullptr), 0);
         ready.store(true);
 
         MSG msg{};
@@ -888,6 +912,7 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if (altgr) UnhookWindowsHookEx(altgr);
 
         // Cleanup remaining windows
         std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
